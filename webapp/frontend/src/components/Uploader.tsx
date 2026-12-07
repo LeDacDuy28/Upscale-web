@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { SelectedImageMeta } from "../types/api";
 
 interface UploaderProps {
   selected: SelectedImageMeta | null;
+  disabled?: boolean;
   onSelect: (meta: SelectedImageMeta) => void;
   onError: (message: string) => void;
 }
@@ -10,93 +11,111 @@ interface UploaderProps {
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-export const Uploader: React.FC<UploaderProps> = ({ selected, onSelect, onError }) => {
+export const Uploader: React.FC<UploaderProps> = ({
+  selected,
+  disabled = false,
+  onSelect,
+  onError,
+}) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
+  useEffect(() => {
+    const previewUrl = selected?.previewUrl;
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [selected?.previewUrl]);
+
   const handleFile = (file: File) => {
     if (!ALLOWED_TYPES.has(file.type)) {
-      onError("Định dạng không hợp lệ. Vui lòng chọn ảnh PNG, JPG hoặc WebP.");
+      onError("Định dạng không hợp lệ. Chọn PNG, JPG hoặc WebP.");
       return;
     }
+
     if (file.size > MAX_FILE_BYTES) {
-      onError("Dung lượng ảnh vượt quá giới hạn 20 MB.");
+      onError("Ảnh vượt quá giới hạn 20 MB.");
       return;
     }
 
     const previewUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      if (Math.max(img.width, img.height) > 4096) {
+    const image = new Image();
+
+    image.onload = () => {
+      if (Math.max(image.width, image.height) > 4096) {
         URL.revokeObjectURL(previewUrl);
-        onError("Kích thước ảnh vượt quá giới hạn 4096 px.");
+        onError("Ảnh vượt quá giới hạn 4096 px.");
         return;
       }
+
       onError("");
-      onSelect({ file, previewUrl, width: img.width, height: img.height });
+      onSelect({
+        file,
+        previewUrl,
+        width: image.width,
+        height: image.height,
+      });
     };
-    img.onerror = () => {
+
+    image.onerror = () => {
       URL.revokeObjectURL(previewUrl);
-      onError("Không thể đọc dữ liệu ảnh.");
+      onError("Không thể đọc ảnh.");
     };
-    img.src = previewUrl;
+
+    image.src = previewUrl;
   };
 
   return (
     <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!disabled) setDragging(true);
       }}
       onDragLeave={() => setDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault();
+      onDrop={(event) => {
+        event.preventDefault();
         setDragging(false);
-        const file = e.dataTransfer.files?.[0];
+        if (disabled) return;
+
+        const file = event.dataTransfer.files?.[0];
         if (file) handleFile(file);
       }}
-      onClick={() => inputRef.current?.click()}
-      className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition ${
-        dragging
-          ? "border-indigo-400 bg-indigo-950/30"
-          : "border-slate-700 bg-slate-900/60 hover:border-slate-500"
+      className={`rounded-xl border border-slate-700 p-3 ${
+        dragging ? "bg-indigo-950/50" : "bg-slate-800"
       }`}
     >
       <input
         ref={inputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
+        tabIndex={-1}
+        aria-label="Chọn ảnh"
+        className="sr-only"
+        disabled={disabled}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
           if (file) handleFile(file);
+          event.currentTarget.value = "";
         }}
       />
 
-      {selected ? (
-        <div className="space-y-3">
-          <img
-            src={selected.previewUrl}
-            alt="Preview"
-            className="mx-auto max-h-56 rounded-lg object-contain"
-          />
-          <div className="text-sm text-slate-300">
-            <span className="font-medium">{selected.file.name}</span> —{" "}
-            {selected.width}×{selected.height} px (
-            {(selected.file.size / 1024 / 1024).toFixed(2)} MB)
-          </div>
-          <p className="text-xs text-slate-400">Nhấn hoặc kéo thả ảnh khác để thay thế</p>
-        </div>
-      ) : (
-        <div className="space-y-2 py-8">
-          <p className="text-base font-medium text-slate-200">
-            Kéo thả ảnh vào đây hoặc nhấn để chọn file
-          </p>
-          <p className="text-xs text-slate-400">
-            Hỗ trợ PNG, JPG, WebP (hỗ trợ kênh alpha) • Tối đa 20 MB & 4096 px
-          </p>
-        </div>
+      {selected && (
+        <p className="mb-2 truncate text-xs text-slate-300">
+          {selected.file.name} · {selected.width}×{selected.height}
+        </p>
       )}
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => inputRef.current?.click()}
+        className="rounded-full bg-slate-700 px-5 py-3 font-semibold text-white disabled:opacity-50"
+      >
+        {selected ? "Change Image" : "Select Image"}
+      </button>
+      <p className="mt-2 text-xs text-slate-400">
+        PNG, JPG, WebP · Tối đa 20 MB
+      </p>
     </div>
   );
 };
