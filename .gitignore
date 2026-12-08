@@ -33,6 +33,7 @@ webapp/backend/*.sqlite3
 webapp/frontend/node_modules/
 webapp/frontend/dist/
 webapp/frontend/.vite/
+/graphify-out/
 
 # Environment & IDE
 .env

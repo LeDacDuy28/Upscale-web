@@ -3,42 +3,42 @@ import React, { useState } from "react";
 interface CompareViewerProps {
   beforeUrl: string;
   afterUrl: string;
+  outputFormat: string;
   processingTimeMs?: number | null;
 }
 
 export const CompareViewer: React.FC<CompareViewerProps> = ({
   beforeUrl,
   afterUrl,
+  outputFormat,
   processingTimeMs,
 }) => {
   const [split, setSplit] = useState(50);
 
   return (
-    <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-slate-100">
-            So sánh Trước / Sau (Before / After)
-          </h2>
+          <h2 className="font-semibold text-white">Before / After</h2>
           {processingTimeMs != null && (
             <p className="text-xs text-slate-400">
-              Thời gian xử lý: {(processingTimeMs / 1000).toFixed(2)}s
+              Thời gian xử lý: {(processingTimeMs / 1000).toFixed(2)} giây
             </p>
           )}
         </div>
         <a
           href={afterUrl}
-          download="upscaled.png"
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500"
+          download={`upscaled.${outputFormat}`}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
         >
-          Tải ảnh kết quả
+          Tải ảnh
         </a>
       </div>
 
-      <div className="relative mx-auto aspect-video w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg bg-slate-950">
         <img
           src={afterUrl}
-          alt="After upscale"
+          alt="Ảnh sau upscale"
           className="h-full w-full object-contain"
         />
         <div
@@ -47,7 +47,7 @@ export const CompareViewer: React.FC<CompareViewerProps> = ({
         >
           <img
             src={beforeUrl}
-            alt="Before upscale"
+            alt="Ảnh gốc"
             className="h-full w-full object-contain"
           />
         </div>
@@ -57,18 +57,19 @@ export const CompareViewer: React.FC<CompareViewerProps> = ({
         />
       </div>
 
-      <div className="flex items-center gap-3 text-xs text-slate-400">
+      <label className="mt-3 flex shrink-0 items-center gap-3 text-xs text-slate-400">
         <span>Ảnh gốc</span>
         <input
           type="range"
-          min={0}
-          max={100}
+          min="0"
+          max="100"
           value={split}
-          onChange={(e) => setSplit(Number(e.target.value))}
+          aria-label="Điều chỉnh vùng so sánh ảnh trước và sau"
+          onChange={(event) => setSplit(Number(event.target.value))}
           className="flex-1 accent-indigo-500"
         />
-        <span>Sau upscale ({split}%)</span>
-      </div>
+        <span>Sau upscale</span>
+      </label>
     </div>
   );
 };
