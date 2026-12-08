@@ -1,9 +1,9 @@
 import collections.abc
 import math
+import re
 import torch
 import torchvision
 import warnings
-from distutils.version import LooseVersion
 from itertools import repeat
 from torch import nn as nn
 from torch.nn import functional as F
@@ -12,6 +12,19 @@ from torch.nn.modules.batchnorm import _BatchNorm
 
 from basicsr.ops.dcn import ModulatedDeformConvPack, modulated_deform_conv
 from basicsr.utils import get_root_logger
+
+
+def _parse_version(v: str) -> tuple[int, ...]:
+    """Parse a version string into a comparable integer tuple (Python 3.12+ safe)."""
+    try:
+        from packaging.version import Version
+        return Version(v).release
+    except Exception:
+        match = re.match(r'^(\d+(?:\.\d+)*)', v.strip())
+        if match:
+            return tuple(int(part) for part in match.group(1).split('.'))
+        parts = [int(part) for part in re.findall(r'\d+', v.split('+', 1)[0])]
+        return tuple(parts) if parts else (0,)
 
 
 @torch.no_grad()
@@ -223,7 +236,7 @@ class DCNv2Pack(ModulatedDeformConvPack):
             logger = get_root_logger()
             logger.warning(f'Offset abs mean is {offset_absmean}, larger than 50.')
 
-        if LooseVersion(torchvision.__version__) >= LooseVersion('0.9.0'):
+        if _parse_version(torchvision.__version__) >= _parse_version('0.9.0'):
             return torchvision.ops.deform_conv2d(x, offset, self.weight, self.bias, self.stride, self.padding,
                                                  self.dilation, mask)
         else:

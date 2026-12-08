@@ -45,7 +45,7 @@ class RealESRGANer():
         self.half = half
 
         # initialize model
-        if gpu_id:
+        if gpu_id is not None:
             self.device = torch.device(
                 f'cuda:{gpu_id}' if torch.cuda.is_available() else 'cpu') if device is None else device
         else:
@@ -53,8 +53,16 @@ class RealESRGANer():
 
         if isinstance(model_path, list):
             # dni
-            assert len(model_path) == len(dni_weight), 'model_path and dni_weight should have the save length.'
-            loadnet = self.dni(model_path[0], model_path[1], dni_weight)
+            assert dni_weight is not None and len(model_path) == len(dni_weight), (
+                'model_path and dni_weight should have the same length.'
+            )
+            resolved_paths = [
+                load_file_from_url(
+                    url=p, model_dir=os.path.join(ROOT_DIR, 'weights'), progress=True, file_name=None
+                ) if p.startswith('https://') else p
+                for p in model_path
+            ]
+            loadnet = self.dni(resolved_paths[0], resolved_paths[1], dni_weight)
         else:
             # if the model_path starts with https, it will first download models to the folder: weights
             if model_path.startswith('https://'):
@@ -74,16 +82,36 @@ class RealESRGANer():
         if self.half:
             self.model = self.model.half()
 
-    def dni(self, net_a, net_b, dni_weight, key='params', loc='cpu'):
+    @staticmethod
+    def _select_checkpoint_key(checkpoint, preferred_key='auto'):
+        if preferred_key not in ('auto', None):
+            if preferred_key in checkpoint:
+                return preferred_key
+            raise KeyError(f"Checkpoint does not contain key '{preferred_key}'")
+        if 'params_ema' in checkpoint:
+            return 'params_ema'
+        if 'params' in checkpoint:
+            return 'params'
+        raise KeyError("Checkpoint does not contain 'params_ema' or 'params'")
+
+    def dni(self, net_a, net_b, dni_weight, key='auto', loc='cpu'):
         """Deep network interpolation.
 
         ``Paper: Deep Network Interpolation for Continuous Imagery Effect Transition``
         """
-        net_a = torch.load(net_a, map_location=torch.device(loc))
-        net_b = torch.load(net_b, map_location=torch.device(loc))
-        for k, v_a in net_a[key].items():
-            net_a[key][k] = dni_weight[0] * v_a + dni_weight[1] * net_b[key][k]
-        return net_a
+        ckpt_a = torch.load(net_a, map_location=torch.device(loc))
+        ckpt_b = torch.load(net_b, map_location=torch.device(loc))
+        key_a = self._select_checkpoint_key(ckpt_a, key)
+        key_b = self._select_checkpoint_key(ckpt_b, key)
+        selected_key = 'params_ema' if ('params_ema' in (key_a, key_b)) else key_a
+
+        state_a = ckpt_a[key_a]
+        state_b = ckpt_b[key_b]
+        interpolated = {
+            param_name: dni_weight[0] * param_val + dni_weight[1] * state_b[param_name]
+            for param_name, param_val in state_a.items()
+        }
+        return {selected_key: interpolated}
 
     def pre_process(self, img):
         """Pre-process, such as pre-pad and mod pad, so that the images can be divisible
@@ -158,8 +186,10 @@ class RealESRGANer():
                 try:
                     with torch.no_grad():
                         output_tile = self.model(input_tile)
-                except RuntimeError as error:
-                    print('Error', error)
+                except RuntimeError:
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    raise
                 print(f'\tTile {tile_idx}/{tiles_x * tiles_y}')
 
                 # output tile area on total image
@@ -194,8 +224,9 @@ class RealESRGANer():
     def enhance(self, img, outscale=None, alpha_upsampler='realesrgan'):
         h_input, w_input = img.shape[0:2]
         # img: numpy
+        is_uint16 = img.dtype == np.uint16
         img = img.astype(np.float32)
-        if np.max(img) > 256:  # 16-bit image
+        if is_uint16:  # 16-bit image
             max_range = 65535
             print('\tInput is a 16-bit image')
         else:
@@ -241,7 +272,8 @@ class RealESRGANer():
                 output_alpha = cv2.cvtColor(output_alpha, cv2.COLOR_BGR2GRAY)
             else:  # use the cv2 resize for alpha channel
                 h, w = alpha.shape[0:2]
-                output_alpha = cv2.resize(alpha, (w * self.scale, h * self.scale), interpolation=cv2.INTER_LINEAR)
+                alpha_interp = cv2.INTER_CUBIC if alpha_upsampler == 'bicubic' else cv2.INTER_LINEAR
+                output_alpha = cv2.resize(alpha, (w * self.scale, h * self.scale), interpolation=alpha_interp)
 
             # merge the alpha channel
             output_img = cv2.cvtColor(output_img, cv2.COLOR_BGR2BGRA)
