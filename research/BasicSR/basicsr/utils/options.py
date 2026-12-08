@@ -1,13 +1,53 @@
 import argparse
 import os
 import random
+import re
 import torch
 import yaml
 from collections import OrderedDict
 from os import path as osp
+from typing import Any
 
 from basicsr.utils import set_random_seed
 from basicsr.utils.dist_util import get_dist_info, init_dist, master_only
+
+_ENV_VAR_PATTERN = re.compile(
+    r'\$\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)(?::-(?P<default>[^}]*))?\}|\$(?P<plain>[A-Za-z_][A-Za-z0-9_]*)'
+)
+
+
+def _expand_env_in_string(text: str) -> str:
+    """Expand ${VAR}, ${VAR:-default}, and $VAR placeholders in a string."""
+    def _replace(match: re.Match[str]) -> str:
+        braced = match.group('braced')
+        if braced is not None:
+            default = match.group('default')
+            val = os.environ.get(braced)
+            if val is not None and (default is None or val != ''):
+                return val
+            if default is not None:
+                return default
+            return match.group(0)
+        plain = match.group('plain')
+        val = os.environ.get(plain)
+        return val if val is not None else match.group(0)
+
+    return _ENV_VAR_PATTERN.sub(_replace, text)
+
+
+def _expand_env_vars(value: Any) -> Any:
+    """Recursively expand environment variable placeholders in loaded YAML data."""
+    if isinstance(value, str):
+        return _expand_env_in_string(value)
+    if isinstance(value, OrderedDict):
+        return OrderedDict((k, _expand_env_vars(v)) for k, v in value.items())
+    if isinstance(value, dict):
+        return {k: _expand_env_vars(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env_vars(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_expand_env_vars(item) for item in value)
+    return value
 
 
 def ordered_yaml():
@@ -36,19 +76,21 @@ def ordered_yaml():
 
 
 def yaml_load(f):
-    """Load yaml file or string.
+    """Load yaml file or string and recursively expand environment variables.
 
     Args:
         f (str): File path or a python string.
 
     Returns:
-        dict: Loaded dict.
+        dict: Loaded dict with expanded environment variables.
     """
+    loader = ordered_yaml()[0]
     if os.path.isfile(f):
-        with open(f, 'r') as f:
-            return yaml.load(f, Loader=ordered_yaml()[0])
+        with open(f, 'r', encoding='utf-8') as fp:
+            data = yaml.load(fp, Loader=loader)
     else:
-        return yaml.load(f, Loader=ordered_yaml()[0])
+        data = yaml.load(f, Loader=loader)
+    return _expand_env_vars(data)
 
 
 def dict2str(opt, indent_level=1):

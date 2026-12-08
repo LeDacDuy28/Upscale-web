@@ -1,0 +1,58 @@
+# SSOT v3_fixed Native x2 Degradation Configuration (Student Native x2)
+name: v3_fixed_x2
+scale: 2
+order_mode: blur_first
+enable_second_pass: true
+
+# Pass 1 step probabilities (tuned lighter for 2x restoration)
+resize_prob: 1.0
+blur_prob: 0.75
+noise_prob: 0.85
+camera_noise_prob: 0.55
+compression_prob: 0.85
+
+# Pass 2 step probabilities
+blur_prob2: 0.50
+noise_prob2: 0.65
+camera_noise_prob2: 0.35
+compression_prob2: 0.75
+
+# Blur kernel parameters
+blur_kernel_size: 15
+blur_types: [gaussian, aniso, generalized, motion, defocus, sinc]
+blur_probs: [0.35, 0.15, 0.10, 0.15, 0.10, 0.15]
+gaussian_sigma_range: [0.2, 2.2]
+gaussian_sigma_range2: [0.2, 1.2]
+generalized_beta_range: [0.5, 3.5]
+motion_degree_range: [5, 19]
+defocus_radius_range: [1, 5]
+sinc_kernel_range: [7, 17]
+sinc_cutoff_range: [1.0471975511965976, 3.141592653589793]
+
+# Resize interpolations (INTER_NEAREST excluded)
+resize_methods: [area, bilinear, bicubic]
+
+# Continuous float32 [0, 1] noise parameters
+noise_types: [shot_read, gaussian, poisson, sp, mixed]
+noise_type_probs: [0.35, 0.30, 0.15, 0.05, 0.15]
+noise_sigma_range: [1.0, 20.0]
+noise_sigma_range2: [1.0, 12.0]
+gray_noise_prob: 0.40
+poisson_scale_range: [0.05, 2.0]
+poisson_scale_range2: [0.05, 1.5]
+shot_sigma_range: [0.004, 0.03]
+read_sigma_range: [0.002, 0.02]
+sp_prob_range: [0.0005, 0.003]
+
+# Camera chromatic shift & sensor pattern read noise
+chromatic_shift_prob: 0.30
+chromatic_shift_range: [1, 2]
+sensor_pattern_prob: 0.25
+sensor_pattern_sigma_range: [0.5, 2.0]
+
+# Compression: WebP (p=0.3) + JPEG (p=0.7)
+webp_prob: 0.30
+jpeg_quality_range: [50, 95]
+jpeg_quality_range2: [45, 90]
+webp_quality_range: [45, 95]
+webp_quality_range2: [40, 90]

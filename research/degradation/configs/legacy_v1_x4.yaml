@@ -1,0 +1,59 @@
+# Legacy v1 Compatibility Profile (x4, lr_domain, JPEG-only, fixed math bugs)
+# Used for ablation comparison against legacy net_g_575000.pth teacher baseline.
+name: legacy_v1_x4
+scale: 4
+order_mode: lr_domain
+enable_second_pass: true
+
+# Pass 1 step probabilities (matches v1 defaults)
+resize_prob: 1.0
+blur_prob: 0.80
+noise_prob: 0.90
+camera_noise_prob: 0.70
+compression_prob: 0.90
+
+# Pass 2 step probabilities (v1 reused Pass 1 rates without resize)
+blur_prob2: 0.80
+noise_prob2: 0.90
+camera_noise_prob2: 0.70
+compression_prob2: 0.90
+
+# Blur kernel parameters (raw v1 weights [0.3, 0.15, 0.1, 0.2, 0.15, 0.2] normalized to sum 1.0)
+blur_kernel_size: 21
+blur_types: [gaussian, aniso, generalized, motion, defocus, sinc]
+blur_probs: [0.30, 0.15, 0.10, 0.20, 0.15, 0.20]
+gaussian_sigma_range: [0.2, 3.0]
+gaussian_sigma_range2: [0.2, 3.0]
+generalized_beta_range: [0.5, 4.0]
+motion_degree_range: [5, 29]
+defocus_radius_range: [1, 10]
+sinc_kernel_range: [7, 21]
+sinc_cutoff_range: [1.0471975511965976, 3.141592653589793]
+
+# Resize interpolations (INTER_NEAREST dropped)
+resize_methods: [area, bilinear, bicubic]
+
+# Noise parameters (v1 categories without shot_read)
+noise_types: [gaussian, poisson, sp, mixed]
+noise_type_probs: [0.25, 0.25, 0.25, 0.25]
+noise_sigma_range: [1.0, 25.0]
+noise_sigma_range2: [1.0, 20.0]
+gray_noise_prob: 0.40
+poisson_scale_range: [0.05, 2.5]
+poisson_scale_range2: [0.05, 2.0]
+shot_sigma_range: [0.005, 0.04]
+read_sigma_range: [0.002, 0.025]
+sp_prob_range: [0.001, 0.01]
+
+# Camera noise parameters
+chromatic_shift_prob: 0.40
+chromatic_shift_range: [1, 3]
+sensor_pattern_prob: 0.30
+sensor_pattern_sigma_range: [1.0, 3.0]
+
+# Compression: JPEG-only matching v1
+webp_prob: 0.0
+jpeg_quality_range: [50, 95]
+jpeg_quality_range2: [50, 95]
+webp_quality_range: [40, 95]
+webp_quality_range2: [40, 95]

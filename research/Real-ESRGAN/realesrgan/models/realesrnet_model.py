@@ -1,30 +1,46 @@
+from collections import OrderedDict
+
 import numpy as np
 import random
 import torch
 from basicsr.data.degradations import random_add_gaussian_noise_pt, random_add_poisson_noise_pt
 from basicsr.data.transforms import paired_random_crop
+from basicsr.models.kd_mixin import KnowledgeDistillationMixin
 from basicsr.models.sr_model import SRModel
-from basicsr.utils import DiffJPEG, USMSharp
+from basicsr.utils import DiffJPEG, USMSharp, get_root_logger
 from basicsr.utils.img_process_util import filter2D
 from basicsr.utils.registry import MODEL_REGISTRY
 from torch.nn import functional as F
 
 
 @MODEL_REGISTRY.register()
-class RealESRNetModel(SRModel):
+class RealESRNetModel(KnowledgeDistillationMixin, SRModel):
     """RealESRNet Model for Real-ESRGAN: Training Real-World Blind Super-Resolution with Pure Synthetic Data.
 
-    It is trained without GAN losses.
-    It mainly performs:
-    1. randomly synthesize LQ images in GPU tensors
-    2. optimize the networks with GAN training.
+    It is trained without GAN losses and supports optional Stage-1 knowledge distillation.
     """
 
     def __init__(self, opt):
         super(RealESRNetModel, self).__init__(opt)
-        self.jpeger = DiffJPEG(differentiable=False).cuda()  # simulate JPEG compression artifacts
-        self.usm_sharpener = USMSharp().cuda()  # do usm sharpening
+        self.jpeger = DiffJPEG(differentiable=False).to(self.device)  # simulate JPEG compression artifacts
+        self.usm_sharpener = USMSharp().to(self.device)  # do usm sharpening
         self.queue_size = opt.get('queue_size', 180)
+
+    def setup_optimizers(self):
+        train_opt = self.opt['train']
+        optim_params = []
+        for k, v in self.net_g.named_parameters():
+            if v.requires_grad:
+                optim_params.append(v)
+            else:
+                logger = get_root_logger()
+                logger.warning(f'Params {k} will not be optimized.')
+        optim_params.extend(self._get_kd_optim_params())
+
+        optim_g_opt = dict(train_opt['optim_g'])
+        optim_type = optim_g_opt.pop('type')
+        self.optimizer_g = self.get_optimizer(optim_type, optim_params, **optim_g_opt)
+        self.optimizers.append(self.optimizer_g)
 
     @torch.no_grad()
     def _dequeue_and_enqueue(self):
@@ -38,9 +54,9 @@ class RealESRNetModel(SRModel):
         b, c, h, w = self.lq.size()
         if not hasattr(self, 'queue_lr'):
             assert self.queue_size % b == 0, f'queue size {self.queue_size} should be divisible by batch size {b}'
-            self.queue_lr = torch.zeros(self.queue_size, c, h, w).cuda()
+            self.queue_lr = torch.zeros(self.queue_size, c, h, w, device=self.device)
             _, c, h, w = self.gt.size()
-            self.queue_gt = torch.zeros(self.queue_size, c, h, w).cuda()
+            self.queue_gt = torch.zeros(self.queue_size, c, h, w, device=self.device)
             self.queue_ptr = 0
         if self.queue_ptr == self.queue_size:  # the pool is full
             # do dequeue and enqueue
@@ -186,3 +202,52 @@ class RealESRNetModel(SRModel):
         self.is_train = False
         super(RealESRNetModel, self).nondist_validation(dataloader, current_iter, tb_logger, save_img)
         self.is_train = True
+
+    def optimize_parameters(self, current_iter):
+        l1_gt = self.gt_usm if (self.opt.get('l1_gt_usm', False) and hasattr(self, 'gt_usm')) else self.gt
+        percep_gt = self.gt_usm if (self.opt.get('percep_gt_usm', False) and hasattr(self, 'gt_usm')) else self.gt
+
+        self.optimizer_g.zero_grad()
+        kd_enabled = self._is_kd_enabled()
+
+        with self._autocast_ctx():
+            if kd_enabled:
+                self.output, student_feats, teacher_out, teacher_feats = self._forward_with_kd(self.lq)
+            else:
+                self.output = self.net_g(self.lq)
+
+            l_total = self.output.new_zeros(())
+            loss_dict = OrderedDict()
+
+            if self.cri_pix:
+                l_pix = self.cri_pix(self.output, l1_gt)
+                l_total = l_total + l_pix
+                loss_dict['l_pix'] = l_pix
+
+            if self.cri_perceptual:
+                l_percep, l_style = self.cri_perceptual(self.output, percep_gt)
+                if l_percep is not None:
+                    l_total = l_total + l_percep
+                    loss_dict['l_percep'] = l_percep
+                if l_style is not None:
+                    l_total = l_total + l_style
+                    loss_dict['l_style'] = l_style
+
+            if kd_enabled:
+                l_g_dist, l_g_feat_dist = self._compute_kd_losses(
+                    self.output, student_feats, teacher_out, teacher_feats
+                )
+                if l_g_dist is not None:
+                    l_total = l_total + l_g_dist
+                    loss_dict['l_g_dist'] = l_g_dist
+                if l_g_feat_dist is not None:
+                    l_total = l_total + l_g_feat_dist
+                    loss_dict['l_g_feat_dist'] = l_g_feat_dist
+
+        self._scale_backward(l_total, self.scaler_g)
+        self._step_optimizer(self.optimizer_g, self.scaler_g)
+
+        self.log_dict = self.reduce_loss_dict(loss_dict)
+
+        if self.ema_decay > 0:
+            self.model_ema(decay=self.ema_decay)

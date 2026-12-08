@@ -100,35 +100,62 @@ class RRDBNet(nn.Module):
 
         self.lrelu = nn.LeakyReLU(negative_slope=0.2, inplace=True)
 
-    def forward(self, x):
+    def _prepare_trunk_input(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply scale-dependent pixel unshuffle and first convolution."""
         if self.scale == 2:
             feat = pixel_unshuffle(x, scale=2)
         elif self.scale == 1:
             feat = pixel_unshuffle(x, scale=4)
         else:
             feat = x
-        feat = self.conv_first(feat)
-        body_feat = self.conv_body(self.body(feat))
-        feat = feat + body_feat
-        # upsample
+        return self.conv_first(feat)
+
+    def _upsample(self, feat: torch.Tensor) -> torch.Tensor:
+        """Upsample trunk features and project to output RGB space."""
         feat = self.lrelu(self.conv_up1(F.interpolate(feat, scale_factor=2, mode='nearest')))
         feat = self.lrelu(self.conv_up2(F.interpolate(feat, scale_factor=2, mode='nearest')))
-        out = self.conv_last(self.lrelu(self.conv_hr(feat)))
-        return out
+        return self.conv_last(self.lrelu(self.conv_hr(feat)))
 
-    def get_intermediate_features(self, x):
-        """Extract intermediate features from specified blocks for feature-based distillation."""
-        features = {}
-        if self.scale == 2:
-            feat = pixel_unshuffle(x, scale=2)
-        elif self.scale == 1:
-            feat = pixel_unshuffle(x, scale=4)
-        else:
-            feat = x
-        feat = self.conv_first(feat)
-        # Extract features from specific RRDB blocks
+    def forward(self, x):
+        feat = self._prepare_trunk_input(x)
+        body_feat = self.conv_body(self.body(feat))
+        feat = feat + body_feat
+        return self._upsample(feat)
+
+    def forward_with_features(
+        self,
+        x: torch.Tensor,
+        feat_indices: tuple[int, ...] | list[int] | None = None,
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """Run a single forward pass returning both output and selected RRDB block features."""
+        orig_feat = self._prepare_trunk_input(x)
+        feat = orig_feat
+        feat_set = set(feat_indices) if feat_indices is not None else set()
+        features: dict[str, torch.Tensor] = {}
         for i, block in enumerate(self.body):
             feat = block(feat)
-            if i in [2, 4, 6]:  # Select blocks 2, 4, 6 for feature extraction
+            if i in feat_set:
                 features[f'block_{i}'] = feat
+        feat = orig_feat + self.conv_body(feat)
+        out = self._upsample(feat)
+        return out, features
+
+    def get_intermediate_features(
+        self,
+        x: torch.Tensor,
+        feat_indices: tuple[int, ...] | list[int] = (2, 4, 6),
+    ) -> dict[str, torch.Tensor]:
+        """Extract intermediate features from specified RRDB blocks with early exit."""
+        if not feat_indices:
+            return {}
+        feat = self._prepare_trunk_input(x)
+        feat_set = set(feat_indices)
+        max_idx = max(feat_set)
+        features: dict[str, torch.Tensor] = {}
+        for i, block in enumerate(self.body):
+            feat = block(feat)
+            if i in feat_set:
+                features[f'block_{i}'] = feat
+            if i >= max_idx:
+                break
         return features

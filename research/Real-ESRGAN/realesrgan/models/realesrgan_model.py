@@ -3,6 +3,8 @@ import random
 import torch
 from basicsr.data.degradations import random_add_gaussian_noise_pt, random_add_poisson_noise_pt
 from basicsr.data.transforms import paired_random_crop
+from basicsr.losses.loss_util import get_refined_artifact_map
+from basicsr.models.kd_mixin import KnowledgeDistillationMixin
 from basicsr.models.srgan_model import SRGANModel
 from basicsr.utils import DiffJPEG, USMSharp
 from basicsr.utils.img_process_util import filter2D
@@ -12,19 +14,34 @@ from torch.nn import functional as F
 
 
 @MODEL_REGISTRY.register()
-class RealESRGANModel(SRGANModel):
+class RealESRGANModel(KnowledgeDistillationMixin, SRGANModel):
     """RealESRGAN Model for Real-ESRGAN: Training Real-World Blind Super-Resolution with Pure Synthetic Data.
 
     It mainly performs:
     1. randomly synthesize LQ images in GPU tensors
     2. optimize the networks with GAN training.
+    3. support teacher-student knowledge distillation.
     """
 
     def __init__(self, opt):
         super(RealESRGANModel, self).__init__(opt)
-        self.jpeger = DiffJPEG(differentiable=False).cuda()  # simulate JPEG compression artifacts
-        self.usm_sharpener = USMSharp().cuda()  # do usm sharpening
+        self.jpeger = DiffJPEG(differentiable=False).to(self.device)  # simulate JPEG compression artifacts
+        self.usm_sharpener = USMSharp().to(self.device)  # do usm sharpening
         self.queue_size = opt.get('queue_size', 180)
+
+    def setup_optimizers(self):
+        train_opt = self.opt['train']
+        optim_g_opt = dict(train_opt['optim_g'])
+        optim_type = optim_g_opt.pop('type')
+        optim_params = [p for p in self.net_g.parameters() if p.requires_grad]
+        optim_params.extend(self._get_kd_optim_params())
+        self.optimizer_g = self.get_optimizer(optim_type, optim_params, **optim_g_opt)
+        self.optimizers.append(self.optimizer_g)
+
+        optim_d_opt = dict(train_opt['optim_d'])
+        optim_type = optim_d_opt.pop('type')
+        self.optimizer_d = self.get_optimizer(optim_type, self.net_d.parameters(), **optim_d_opt)
+        self.optimizers.append(self.optimizer_d)
 
     @torch.no_grad()
     def _dequeue_and_enqueue(self):
@@ -38,9 +55,9 @@ class RealESRGANModel(SRGANModel):
         b, c, h, w = self.lq.size()
         if not hasattr(self, 'queue_lr'):
             assert self.queue_size % b == 0, f'queue size {self.queue_size} should be divisible by batch size {b}'
-            self.queue_lr = torch.zeros(self.queue_size, c, h, w).cuda()
+            self.queue_lr = torch.zeros(self.queue_size, c, h, w, device=self.device)
             _, c, h, w = self.gt.size()
-            self.queue_gt = torch.zeros(self.queue_size, c, h, w).cuda()
+            self.queue_gt = torch.zeros(self.queue_size, c, h, w, device=self.device)
             self.queue_ptr = 0
         if self.queue_ptr == self.queue_size:  # the pool is full
             # do dequeue and enqueue
@@ -190,67 +207,97 @@ class RealESRGANModel(SRGANModel):
 
     def optimize_parameters(self, current_iter):
         # usm sharpening
-        l1_gt = self.gt_usm
-        percep_gt = self.gt_usm
-        gan_gt = self.gt_usm
-        if self.opt['l1_gt_usm'] is False:
-            l1_gt = self.gt
-        if self.opt['percep_gt_usm'] is False:
-            percep_gt = self.gt
-        if self.opt['gan_gt_usm'] is False:
-            gan_gt = self.gt
+        l1_gt = self.gt_usm if (self.opt.get('l1_gt_usm', False) and hasattr(self, 'gt_usm')) else self.gt
+        percep_gt = self.gt_usm if (self.opt.get('percep_gt_usm', False) and hasattr(self, 'gt_usm')) else self.gt
+        gan_gt = self.gt_usm if (self.opt.get('gan_gt_usm', False) and hasattr(self, 'gt_usm')) else self.gt
 
         # optimize net_g
         for p in self.net_d.parameters():
             p.requires_grad = False
 
         self.optimizer_g.zero_grad()
-        self.output = self.net_g(self.lq)
-
-        l_g_total = 0
+        update_g = (current_iter % self.net_d_iters == 0 and current_iter > self.net_d_init_iters)
+        kd_enabled = self._is_kd_enabled()
         loss_dict = OrderedDict()
-        if (current_iter % self.net_d_iters == 0 and current_iter > self.net_d_init_iters):
-            # pixel loss
-            if self.cri_pix:
-                l_g_pix = self.cri_pix(self.output, l1_gt)
-                l_g_total += l_g_pix
-                loss_dict['l_g_pix'] = l_g_pix
-            # perceptual loss
-            if self.cri_perceptual:
-                l_g_percep, l_g_style = self.cri_perceptual(self.output, percep_gt)
-                if l_g_percep is not None:
-                    l_g_total += l_g_percep
-                    loss_dict['l_g_percep'] = l_g_percep
-                if l_g_style is not None:
-                    l_g_total += l_g_style
-                    loss_dict['l_g_style'] = l_g_style
-            # gan loss
-            fake_g_pred = self.net_d(self.output)
-            l_g_gan = self.cri_gan(fake_g_pred, True, is_disc=False)
-            l_g_total += l_g_gan
-            loss_dict['l_g_gan'] = l_g_gan
 
-            l_g_total.backward()
-            self.optimizer_g.step()
+        if update_g:
+            with self._autocast_ctx():
+                if kd_enabled:
+                    self.output, student_feats, teacher_out, teacher_feats = self._forward_with_kd(self.lq)
+                else:
+                    self.output = self.net_g(self.lq)
+
+                if getattr(self, 'cri_ldl', None):
+                    with torch.no_grad():
+                        self.output_ema = self.net_g_ema(self.lq)
+
+                l_g_total = self.output.new_zeros(())
+
+                # pixel loss
+                if self.cri_pix:
+                    l_g_pix = self.cri_pix(self.output, l1_gt)
+                    l_g_total = l_g_total + l_g_pix
+                    loss_dict['l_g_pix'] = l_g_pix
+                if getattr(self, 'cri_ldl', None):
+                    pixel_weight = get_refined_artifact_map(self.gt, self.output, self.output_ema, 7)
+                    l_g_ldl = self.cri_ldl(torch.mul(pixel_weight, self.output), torch.mul(pixel_weight, self.gt))
+                    l_g_total = l_g_total + l_g_ldl
+                    loss_dict['l_g_ldl'] = l_g_ldl
+                # perceptual loss
+                if self.cri_perceptual:
+                    l_g_percep, l_g_style = self.cri_perceptual(self.output, percep_gt)
+                    if l_g_percep is not None:
+                        l_g_total = l_g_total + l_g_percep
+                        loss_dict['l_g_percep'] = l_g_percep
+                    if l_g_style is not None:
+                        l_g_total = l_g_total + l_g_style
+                        loss_dict['l_g_style'] = l_g_style
+                # gan loss
+                if getattr(self, 'cri_gan', None):
+                    fake_g_pred = self.net_d(self.output)
+                    l_g_gan = self.cri_gan(fake_g_pred, True, is_disc=False)
+                    l_g_total = l_g_total + l_g_gan
+                    loss_dict['l_g_gan'] = l_g_gan
+
+                # knowledge distillation loss
+                if kd_enabled:
+                    l_g_dist, l_g_feat_dist = self._compute_kd_losses(
+                        self.output, student_feats, teacher_out, teacher_feats
+                    )
+                    if l_g_dist is not None:
+                        l_g_total = l_g_total + l_g_dist
+                        loss_dict['l_g_dist'] = l_g_dist
+                    if l_g_feat_dist is not None:
+                        l_g_total = l_g_total + l_g_feat_dist
+                        loss_dict['l_g_feat_dist'] = l_g_feat_dist
+
+            self._scale_backward(l_g_total, self.scaler_g)
+            self._step_optimizer(self.optimizer_g, self.scaler_g)
+        else:
+            with torch.no_grad(), self._autocast_ctx():
+                self.output = self.net_g(self.lq)
 
         # optimize net_d
-        for p in self.net_d.parameters():
-            p.requires_grad = True
+        if getattr(self, 'cri_gan', None):
+            for p in self.net_d.parameters():
+                p.requires_grad = True
 
-        self.optimizer_d.zero_grad()
-        # real
-        real_d_pred = self.net_d(gan_gt)
-        l_d_real = self.cri_gan(real_d_pred, True, is_disc=True)
-        loss_dict['l_d_real'] = l_d_real
-        loss_dict['out_d_real'] = torch.mean(real_d_pred.detach())
-        l_d_real.backward()
-        # fake
-        fake_d_pred = self.net_d(self.output.detach().clone())  # clone for pt1.9
-        l_d_fake = self.cri_gan(fake_d_pred, False, is_disc=True)
-        loss_dict['l_d_fake'] = l_d_fake
-        loss_dict['out_d_fake'] = torch.mean(fake_d_pred.detach())
-        l_d_fake.backward()
-        self.optimizer_d.step()
+            self.optimizer_d.zero_grad()
+            # real
+            with self._autocast_ctx():
+                real_d_pred = self.net_d(gan_gt)
+                l_d_real = self.cri_gan(real_d_pred, True, is_disc=True)
+            loss_dict['l_d_real'] = l_d_real
+            loss_dict['out_d_real'] = torch.mean(real_d_pred.detach())
+            self._scale_backward(l_d_real, self.scaler_d)
+            # fake
+            with self._autocast_ctx():
+                fake_d_pred = self.net_d(self.output.detach().clone())  # clone for pt1.9
+                l_d_fake = self.cri_gan(fake_d_pred, False, is_disc=True)
+            loss_dict['l_d_fake'] = l_d_fake
+            loss_dict['out_d_fake'] = torch.mean(fake_d_pred.detach())
+            self._scale_backward(l_d_fake, self.scaler_d)
+            self._step_optimizer(self.optimizer_d, self.scaler_d)
 
         if self.ema_decay > 0:
             self.model_ema(decay=self.ema_decay)

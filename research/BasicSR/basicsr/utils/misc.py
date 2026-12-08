@@ -103,12 +103,16 @@ def check_resume(opt, resume_iter):
         networks = [key for key in opt.keys() if key.startswith('network_')]
         flag_pretrain = False
         for network in networks:
+            if network == 'network_teacher':
+                continue
             if opt['path'].get(f'pretrain_{network}') is not None:
                 flag_pretrain = True
         if flag_pretrain:
             print('pretrain_network path will be ignored during resuming.')
         # set pretrained model paths
         for network in networks:
+            if network == 'network_teacher':
+                continue
             name = f'pretrain_{network}'
             basename = network.replace('network_', '')
             if opt['path'].get('ignore_resume_networks') is None or (network
@@ -119,6 +123,8 @@ def check_resume(opt, resume_iter):
         # change param_key to params in resume
         param_keys = [key for key in opt['path'].keys() if key.startswith('param_key')]
         for param_key in param_keys:
+            if param_key == 'param_key_teacher':
+                continue
             if opt['path'][param_key] == 'params_ema':
                 opt['path'][param_key] = 'params'
                 print(f'Set {param_key} to params')
