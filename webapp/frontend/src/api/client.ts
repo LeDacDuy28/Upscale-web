@@ -1,3 +1,4 @@
+import { IS_MOCK_MODE, MOCK_SAMPLES } from "../mock/samples";
 import type {
   HealthStatus,
   JobInfo,
@@ -7,7 +8,7 @@ import type {
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
-const USE_MOCK = import.meta.env.VITE_USE_MOCK === "true";
+const USE_MOCK = IS_MOCK_MODE;
 
 const MOCK_MODELS: ModelOption[] = [
   {
@@ -36,8 +37,69 @@ const MOCK_MODELS: ModelOption[] = [
   },
 ];
 
-const mockJobUrls = new Map<string, string>();
-const mockJobStart = new Map<string, number>();
+interface MockJobRecord {
+  startedAt: number;
+  model: string;
+  scale: number;
+  output_format: OutputFormat;
+  resultUrl: string;
+  isObjectUrl: boolean;
+}
+
+const mockJobs = new Map<string, MockJobRecord>();
+
+async function buildMockUpscaledUrl(
+  file: File,
+  scale: number,
+  format: OutputFormat
+): Promise<{ url: string; isObjectUrl: boolean }> {
+  const matchedSample = MOCK_SAMPLES.find((s) => s.fileName === file.name);
+  if (matchedSample) {
+    return { url: matchedSample.afterUrl, isObjectUrl: false };
+  }
+
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Failed to decode image for mock"));
+      el.src = sourceUrl;
+    });
+
+    const targetW = Math.min(4096, img.width * scale);
+    const targetH = Math.min(4096, img.height * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return { url: URL.createObjectURL(file), isObjectUrl: true };
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.filter = "contrast(1.08) saturate(1.08)";
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const mime =
+      format === "jpg"
+        ? "image/jpeg"
+        : format === "webp"
+          ? "image/webp"
+          : "image/png";
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, mime, 0.92)
+    );
+    if (!blob) {
+      return { url: URL.createObjectURL(file), isObjectUrl: true };
+    }
+    return { url: URL.createObjectURL(blob), isObjectUrl: true };
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
 
 export async function fetchHealth(): Promise<HealthStatus> {
   if (USE_MOCK) {
@@ -62,9 +124,21 @@ export async function submitUpscaleJob(
   format: OutputFormat
 ): Promise<UpscaleCreateResponse> {
   if (USE_MOCK) {
+    for (const prev of mockJobs.values()) {
+      if (prev.isObjectUrl) URL.revokeObjectURL(prev.resultUrl);
+    }
+    mockJobs.clear();
+
     const jobId = `mock-${Date.now()}`;
-    mockJobUrls.set(jobId, URL.createObjectURL(file));
-    mockJobStart.set(jobId, Date.now());
+    const { url, isObjectUrl } = await buildMockUpscaledUrl(file, scale, format);
+    mockJobs.set(jobId, {
+      startedAt: Date.now(),
+      model,
+      scale,
+      output_format: format,
+      resultUrl: url,
+      isObjectUrl,
+    });
     return { job_id: jobId, status: "queued" };
   }
 
@@ -87,7 +161,8 @@ export async function submitUpscaleJob(
 
 export async function fetchJobStatus(jobId: string): Promise<JobInfo> {
   if (USE_MOCK) {
-    const started = mockJobStart.get(jobId) || Date.now();
+    const job = mockJobs.get(jobId);
+    const started = job?.startedAt ?? Date.now();
     const elapsed = Date.now() - started;
     const progress = Math.min(100, Math.round((elapsed / 1200) * 100));
     return {
@@ -95,9 +170,9 @@ export async function fetchJobStatus(jobId: string): Promise<JobInfo> {
       status: progress >= 100 ? "done" : "processing",
       progress,
       message: progress >= 100 ? "Completed (Mock)" : "Processing mock tiles...",
-      model: "realesrgan_x4plus_student",
-      scale: 4,
-      output_format: "png",
+      model: job?.model ?? "realesrgan_x4plus_student",
+      scale: job?.scale ?? 4,
+      output_format: job?.output_format ?? "png",
       processing_time_ms: progress >= 100 ? 1200 : null,
       error: null,
     };
@@ -110,7 +185,7 @@ export async function fetchJobStatus(jobId: string): Promise<JobInfo> {
 
 export function getJobResultUrl(jobId: string): string {
   if (USE_MOCK) {
-    return mockJobUrls.get(jobId) || "";
+    return mockJobs.get(jobId)?.resultUrl || "";
   }
   return `${API_BASE}/api/jobs/${jobId}/result`;
 }

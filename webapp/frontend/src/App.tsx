@@ -6,7 +6,9 @@ import {
   getJobResultUrl,
   submitUpscaleJob,
 } from "./api/client";
+import { AboutModel } from "./components/AboutModel";
 import { CompareViewer } from "./components/CompareViewer";
+import { JobProgress } from "./components/JobProgress";
 import { Sidebar } from "./components/Sidebar";
 import type {
   HealthStatus,
@@ -25,6 +27,7 @@ export default function App() {
   const [imageMeta, setImageMeta] = useState<SelectedImageMeta | null>(null);
   const [error, setError] = useState("");
   const [activeJob, setActiveJob] = useState<JobInfo | null>(null);
+  const [showAbout, setShowAbout] = useState(false);
 
   useEffect(() => {
     fetchModels()
@@ -50,23 +53,26 @@ export default function App() {
   const jobStatus = activeJob?.status;
 
   useEffect(() => {
-    if (
-      !jobId ||
-      jobStatus === "done" ||
-      jobStatus === "failed"
-    ) {
+    if (!jobId || jobStatus === "done" || jobStatus === "failed") {
       return;
     }
 
     let stopped = false;
+    let consecutiveErrors = 0;
 
     const poll = async () => {
       try {
         const nextJob = await fetchJobStatus(jobId);
+        consecutiveErrors = 0;
         if (!stopped) setActiveJob(nextJob);
       } catch (err) {
+        consecutiveErrors += 1;
         if (!stopped) {
           setError(err instanceof Error ? err.message : "Lỗi kiểm tra tiến độ.");
+          if (consecutiveErrors >= 3) {
+            stopped = true;
+            window.clearInterval(timer);
+          }
         }
       }
     };
@@ -108,7 +114,7 @@ export default function App() {
     activeJob?.status === "queued" || activeJob?.status === "processing";
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-950 text-white">
+    <div className="flex min-h-screen flex-col bg-slate-950 text-white md:h-screen md:flex-row md:overflow-hidden">
       <Sidebar
         models={models}
         selectedModel={selectedModel}
@@ -128,10 +134,10 @@ export default function App() {
         onSubmit={handleSubmit}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden p-6">
-        <header className="mb-4 flex shrink-0 items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden p-4 md:p-6">
+        <header className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div>
-            <h1 className="text-2xl font-bold">
+            <h1 className="text-xl font-bold md:text-2xl">
               Real-ESRGAN KD Image Upscaler
             </h1>
             <p className="text-sm text-slate-400">
@@ -139,12 +145,21 @@ export default function App() {
             </p>
           </div>
 
-          {health && (
-            <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300">
-              API: {health.status} · {health.gpu_available ? "GPU" : "CPU"}
-              {health.mock_engine ? " (Mock)" : ""}
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {health && (
+              <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300">
+                API: {health.status} · {health.gpu_available ? "GPU" : "CPU"}
+                {health.mock_engine ? " (Mock)" : ""}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAbout(true)}
+              className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white"
+            >
+              Về Model
+            </button>
+          </div>
         </header>
 
         {error && (
@@ -156,34 +171,13 @@ export default function App() {
           </div>
         )}
 
-        {activeJob && activeJob.status !== "done" ? (
-          <section
-            aria-live="polite"
-            className="mb-3 shrink-0 rounded-lg border border-slate-800 bg-slate-900 p-4"
-          >
-            <div className="mb-2 flex justify-between text-sm">
-              <span>Trạng thái: {activeJob.status}</span>
-              <span>{activeJob.progress}%</span>
-            </div>
-            <div
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={activeJob.progress}
-              className="h-2 overflow-hidden rounded-full bg-slate-700"
-            >
-              <div
-                className="h-full bg-indigo-500"
-                style={{ width: `${activeJob.progress}%` }}
-              />
-            </div>
-            {activeJob.error && (
-              <p className="mt-2 text-sm text-rose-300">{activeJob.error}</p>
-            )}
-          </section>
-        ) : null}
+        {activeJob && activeJob.status !== "done" && (
+          <div className="mb-3 shrink-0">
+            <JobProgress job={activeJob} onCancel={() => setActiveJob(null)} />
+          </div>
+        )}
 
-        <section className="min-h-0 flex-1">
+        <section className="min-h-[320px] flex-1 md:min-h-0">
           {activeJob?.status === "done" && imageMeta ? (
             <CompareViewer
               beforeUrl={imageMeta.previewUrl}
@@ -196,16 +190,41 @@ export default function App() {
               <img
                 src={imageMeta.previewUrl}
                 alt="Ảnh đã chọn"
-                className="max-h-full max-w-full object-contain"
+                className="h-full w-full object-contain"
               />
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-700 text-slate-400">
+            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-700 p-6 text-center text-slate-400">
               Chọn ảnh ở Step 1 để bắt đầu
             </div>
           )}
         </section>
       </main>
+
+      {showAbout && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thông tin các mô hình Real-ESRGAN"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          onClick={() => setShowAbout(false)}
+        >
+          <div
+            className="relative w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-2 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Đóng"
+              onClick={() => setShowAbout(false)}
+              className="absolute top-4 right-4 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white"
+            >
+              Đóng
+            </button>
+            <AboutModel />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
