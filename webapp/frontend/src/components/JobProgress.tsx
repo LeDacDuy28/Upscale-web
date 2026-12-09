@@ -8,15 +8,27 @@ interface JobProgressProps {
 
 export const JobProgress: React.FC<JobProgressProps> = ({ job, onCancel }) => {
   return (
-    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+    <div
+      aria-live="polite"
+      className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-900 p-4"
+    >
       <div className="flex items-center justify-between text-sm">
         <span className="font-medium text-slate-200">
-          Trạng thái: <span className="uppercase text-indigo-400">{job.status}</span>
+          Trạng thái:{" "}
+          <span className="uppercase text-indigo-400">{job.status}</span>
         </span>
-        <span className="font-mono text-slate-300">{job.progress}%</span>
+        <span className="font-mono text-xs text-slate-300">
+          {job.progress}%
+        </span>
       </div>
 
-      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={job.progress}
+        className="h-2 w-full overflow-hidden rounded-sm bg-slate-800"
+      >
         <div
           className="h-full bg-indigo-500 transition-all duration-300"
           style={{ width: `${job.progress}%` }}
@@ -37,7 +49,7 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onCancel }) => {
       </div>
 
       {job.error && (
-        <p className="rounded-lg bg-rose-950/60 p-2.5 text-xs text-rose-300">
+        <p className="rounded-md border border-rose-800 bg-rose-950/60 p-2 text-xs text-rose-300">
           Lỗi: {job.error}
         </p>
       )}

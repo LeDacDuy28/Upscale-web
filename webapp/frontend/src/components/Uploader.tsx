@@ -99,8 +99,10 @@ export const Uploader: React.FC<UploaderProps> = ({
         const file = event.dataTransfer.files?.[0];
         if (file) handleFile(file);
       }}
-      className={`rounded-xl border border-slate-700 p-3 ${
-        dragging ? "bg-indigo-950/50" : "bg-slate-800"
+      className={`rounded-lg border p-3 transition-colors ${
+        dragging
+          ? "border-indigo-500 bg-indigo-950/40"
+          : "border-slate-700 bg-slate-800/70"
       }`}
     >
       <input
@@ -119,47 +121,58 @@ export const Uploader: React.FC<UploaderProps> = ({
       />
 
       {selected && (
-        <p className="mb-2 truncate text-xs text-slate-300">
-          {selected.file.name} · {selected.width}×{selected.height}
-        </p>
+        <div className="mb-2.5 flex items-center justify-between gap-2 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200">
+          <span className="truncate font-medium">{selected.file.name}</span>
+          <span className="shrink-0 font-mono text-slate-400">
+            {selected.width}×{selected.height}
+          </span>
+        </div>
       )}
 
       <button
         type="button"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
-        className="rounded-full bg-slate-700 px-5 py-3 font-semibold text-white disabled:opacity-50"
+        className="w-full rounded-md border border-slate-600 bg-slate-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-600 disabled:opacity-50"
       >
-        {selected ? "Change Image" : "Select Image"}
+        {selected ? "Đổi ảnh khác" : "Chọn hoặc kéo thả ảnh"}
       </button>
+
       <p className="mt-2 text-xs text-slate-400">
-        PNG, JPG, WebP · Tối đa 20 MB
+        PNG, JPG, WebP · Tối đa 20 MB · 4096 px
       </p>
 
       {IS_MOCK_MODE && MOCK_SAMPLES.length > 0 && (
         <div className="mt-3 border-t border-slate-700 pt-2.5">
-          <p className="mb-1.5 text-xs font-medium text-indigo-300">
-            Ảnh mẫu Mock Test:
+          <p className="mb-2 text-xs font-medium text-slate-300">
+            Ảnh mẫu Mock Test
           </p>
           <div className="grid grid-cols-2 gap-2">
-            {MOCK_SAMPLES.map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                disabled={disabled || loadingSampleId !== null}
-                onClick={() => handleSelectMockSample(sample)}
-                className="flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-900 p-1.5 text-left text-xs text-slate-200 transition hover:border-indigo-400 hover:text-white disabled:opacity-50"
-              >
-                <img
-                  src={sample.afterUrl}
-                  alt={sample.label}
-                  className="h-9 w-12 shrink-0 rounded object-cover"
-                />
-                <span className="line-clamp-2 leading-tight">
-                  {loadingSampleId === sample.id ? "Đang tải..." : sample.label}
-                </span>
-              </button>
-            ))}
+            {MOCK_SAMPLES.map((sample) => {
+              const isActive = selected?.file.name === sample.fileName;
+              return (
+                <button
+                  key={sample.id}
+                  type="button"
+                  disabled={disabled || loadingSampleId !== null}
+                  onClick={() => handleSelectMockSample(sample)}
+                  className={`flex items-center gap-2 rounded-md border p-1.5 text-left text-xs transition-colors disabled:opacity-50 ${
+                    isActive
+                      ? "border-indigo-500 bg-indigo-950/60 text-white"
+                      : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                  }`}
+                >
+                  <img
+                    src={sample.afterUrl}
+                    alt={sample.label}
+                    className="h-9 w-12 shrink-0 rounded-sm object-cover"
+                  />
+                  <span className="line-clamp-2 leading-tight">
+                    {loadingSampleId === sample.id ? "Đang tải..." : sample.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

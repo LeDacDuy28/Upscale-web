@@ -140,14 +140,15 @@ export default function App() {
             <h1 className="text-xl font-bold md:text-2xl">
               Real-ESRGAN KD Image Upscaler
             </h1>
-            <p className="text-sm text-slate-400">
+            <p className="text-xs text-slate-400 md:text-sm">
               Nâng cấp độ phân giải ảnh
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             {health && (
-              <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+                <span className="h-2 w-2 rounded-full bg-green-400 shadow-[0_0_8px_rgba(74,222,128,0.75)]" />
                 API: {health.status} · {health.gpu_available ? "GPU" : "CPU"}
                 {health.mock_engine ? " (Mock)" : ""}
               </span>
@@ -155,7 +156,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowAbout(true)}
-              className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white"
+              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800"
             >
               Về Model
             </button>
@@ -165,7 +166,7 @@ export default function App() {
         {error && (
           <div
             role="alert"
-            className="mb-3 shrink-0 rounded-lg border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200"
+            className="mb-3 shrink-0 rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200"
           >
             {error}
           </div>
@@ -186,16 +187,26 @@ export default function App() {
               processingTimeMs={activeJob.processing_time_ms}
             />
           ) : imageMeta ? (
-            <div className="flex h-full min-h-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <img
-                src={imageMeta.previewUrl}
-                alt="Ảnh đã chọn"
-                className="h-full w-full object-contain"
-              />
+            <div className="flex h-full min-h-0 flex-col rounded-lg border border-slate-800 bg-slate-900 p-4">
+              <div className="mb-2 flex shrink-0 items-center justify-between text-xs text-slate-400">
+                <span className="font-medium text-slate-200">
+                  Xem trước ảnh đầu vào
+                </span>
+                <span className="font-mono text-slate-300">
+                  {imageMeta.width} × {imageMeta.height} px
+                </span>
+              </div>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-slate-950 p-2">
+                <img
+                  src={imageMeta.previewUrl}
+                  alt="Ảnh đã chọn"
+                  className="h-full w-full object-contain"
+                />
+              </div>
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-700 p-6 text-center text-slate-400">
-              Chọn ảnh ở Step 1 để bắt đầu
+            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
+              Chọn ảnh từ máy hoặc chọn ảnh mẫu ở bước 1 để bắt đầu
             </div>
           )}
         </section>
@@ -206,18 +217,18 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Thông tin các mô hình Real-ESRGAN"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
           onClick={() => setShowAbout(false)}
         >
           <div
-            className="relative w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-2 shadow-2xl"
+            className="relative w-full max-w-2xl rounded-lg border border-slate-700 bg-slate-900 p-2 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <button
               type="button"
               aria-label="Đóng"
               onClick={() => setShowAbout(false)}
-              className="absolute top-4 right-4 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white"
+              className="absolute top-4 right-4 rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white"
             >
               Đóng
             </button>
